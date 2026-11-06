@@ -20,6 +20,8 @@
 #ifndef _THRIFT_TRANSPORT_THTTPCLIENT_H_
 #define _THRIFT_TRANSPORT_THTTPCLIENT_H_ 1
 
+#include <map>
+#include <string>
 #include <thrift/transport/THttpTransport.h>
 
 namespace apache {
@@ -61,11 +63,31 @@ public:
 
   void setPath(std::string path);
 
+  /**
+   * @brief Adds a header sent with every request, after the built-in ones.
+   * Nothing extra is sent unless this is called. Setting a name again replaces
+   * its value. Names are case-insensitive for the reserved check.
+   *
+   * @throws std::invalid_argument if the name is empty or contains a character
+   * that is not allowed in a header name, if the name or value contains CR or
+   * LF (header injection), or if the name is one the client always sets itself:
+   * Host, Content-Type, Content-Length, Accept or User-Agent. Those are
+   * rejected instead of silently overridden or duplicated.
+   */
+  void setCustomHeader(const std::string& name, const std::string& value);
+
+  /**
+   * @brief Replaces all custom headers. Validates like setCustomHeader(); on an
+   * exception the previous headers are kept.
+   */
+  void setCustomHeaders(const std::map<std::string, std::string>& headers);
+
 protected:
   std::string host_;
   std::string path_;
   bool onewayResponsePending_;
   bool closeAfterResponse_;
+  std::map<std::string, std::string> customHeaders_;
 
   void parseHeader(char* header) override;
   bool parseStatusLine(char* status) override;
