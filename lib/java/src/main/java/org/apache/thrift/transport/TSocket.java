@@ -50,6 +50,12 @@ public class TSocket extends TIOStreamTransport implements SocketAddressProvider
   /** Connection timeout */
   private int connectTimeout_;
 
+  /** Size in bytes of the buffers wrapped around the socket's input and output streams */
+  private final int bufferSize_;
+
+  /** The buffer size of {@link BufferedInputStream} and {@link BufferedOutputStream} */
+  private static final int DEFAULT_BUFFER_SIZE = 8192;
+
   /**
    * Constructor that takes an already created socket.
    *
@@ -57,7 +63,20 @@ public class TSocket extends TIOStreamTransport implements SocketAddressProvider
    * @throws TTransportException if there is an error setting up the streams
    */
   public TSocket(Socket socket) throws TTransportException {
+    this(socket, DEFAULT_BUFFER_SIZE);
+  }
+
+  /**
+   * Constructor that takes an already created socket and the size of its stream buffers.
+   *
+   * @param socket Already created socket object
+   * @param bufferSize Size in bytes of the input and output stream buffers, must be positive
+   * @throws TTransportException if there is an error setting up the streams
+   * @throws IllegalArgumentException if bufferSize is not positive
+   */
+  public TSocket(Socket socket, int bufferSize) throws TTransportException {
     super(new TConfiguration());
+    bufferSize_ = checkBufferSize(bufferSize);
     socket_ = socket;
     try {
       socket_.setSoLinger(false, 0);
@@ -69,8 +88,8 @@ public class TSocket extends TIOStreamTransport implements SocketAddressProvider
 
     if (isOpen()) {
       try {
-        inputStream_ = new BufferedInputStream(socket_.getInputStream());
-        outputStream_ = new BufferedOutputStream(socket_.getOutputStream());
+        inputStream_ = new BufferedInputStream(socket_.getInputStream(), bufferSize_);
+        outputStream_ = new BufferedOutputStream(socket_.getOutputStream(), bufferSize_);
       } catch (IOException iox) {
         close();
         throw new TTransportException(TTransportException.NOT_OPEN, iox);
@@ -136,12 +155,50 @@ public class TSocket extends TIOStreamTransport implements SocketAddressProvider
   public TSocket(
       TConfiguration config, String host, int port, int socketTimeout, int connectTimeout)
       throws TTransportException {
+    this(config, host, port, socketTimeout, connectTimeout, DEFAULT_BUFFER_SIZE);
+  }
+
+  /**
+   * Creates a new unconnected socket that will connect to the given host on the given port, with a
+   * specific connection timeout, a specific socket timeout and a specific stream buffer size.
+   *
+   * @param config check config
+   * @param host Remote host
+   * @param port Remote port
+   * @param socketTimeout Socket timeout
+   * @param connectTimeout Connection timeout
+   * @param bufferSize Size in bytes of the input and output stream buffers, must be positive
+   * @throws IllegalArgumentException if bufferSize is not positive
+   */
+  public TSocket(
+      TConfiguration config,
+      String host,
+      int port,
+      int socketTimeout,
+      int connectTimeout,
+      int bufferSize)
+      throws TTransportException {
     super(config);
+    bufferSize_ = checkBufferSize(bufferSize);
     host_ = host;
     port_ = port;
     socketTimeout_ = socketTimeout;
     connectTimeout_ = connectTimeout;
     initSocket();
+  }
+
+  private static int checkBufferSize(int bufferSize) {
+    if (bufferSize <= 0) {
+      throw new IllegalArgumentException("bufferSize must be positive: " + bufferSize);
+    }
+    return bufferSize;
+  }
+
+  /**
+   * Returns the size in bytes of the buffers wrapped around the socket's input and output streams.
+   */
+  public int getBufferSize() {
+    return bufferSize_;
   }
 
   /** Initializes the socket object */
@@ -225,8 +282,8 @@ public class TSocket extends TIOStreamTransport implements SocketAddressProvider
 
     try {
       socket_.connect(new InetSocketAddress(host_, port_), connectTimeout_);
-      inputStream_ = new BufferedInputStream(socket_.getInputStream());
-      outputStream_ = new BufferedOutputStream(socket_.getOutputStream());
+      inputStream_ = new BufferedInputStream(socket_.getInputStream(), bufferSize_);
+      outputStream_ = new BufferedOutputStream(socket_.getOutputStream(), bufferSize_);
     } catch (IOException iox) {
       close();
       throw new TTransportException(TTransportException.NOT_OPEN, iox);
