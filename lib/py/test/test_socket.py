@@ -32,7 +32,8 @@ from thrift.transport.TTransport import TTransportException
 
 class TSocketTest(unittest.TestCase):
     def test_failed_connection_raises_exception(self):
-        sock = TSocket(host="localhost", port=60606)  # unused port
+        # Port 1 is outside the ephemeral range, so no other connection can be using it.
+        sock = TSocket(host="localhost", port=1)
         with self.assertRaises(TTransportException) as ctx:
             sock.open()
         exc = ctx.exception
