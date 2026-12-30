@@ -192,7 +192,8 @@ public:
   void generate_service_null(t_service* tservice, string style);
   void generate_service_multiface(t_service* tservice);
   void generate_service_helpers(t_service* tservice);
-  void generate_helper_struct_members(std::ostream& out, t_struct* tstruct);
+  void generate_helper_struct_definition(t_struct* tstruct);
+  bool has_custom_cpp_type(t_type* ttype);
   void generate_service_client(t_service* tservice, string style);
   void generate_service_processor(t_service* tservice, string style);
   void generate_service_skeleton(t_service* tservice);
@@ -2393,9 +2394,7 @@ void t_cpp_generator::generate_service_helpers(t_service* tservice) {
     // TODO(dreiss): Why is this stuff not in generate_function_helpers?
     ts->set_name(tservice->get_name() + "_" + (*f_iter)->get_name() + "_args");
     generate_struct_declaration(f_header_, ts, false);
-    generate_struct_forward_setter_impls(f_header_, ts);
-    generate_struct_definition(f_service_, f_service_, ts, true);
-    generate_helper_struct_members(f_service_, ts);
+    generate_helper_struct_definition(ts);
     generate_struct_reader(out, ts);
     generate_struct_writer(out, ts);
 
@@ -2411,27 +2410,65 @@ void t_cpp_generator::generate_service_helpers(t_service* tservice) {
 
 /**
  * Defines the members that generate_struct_declaration declares for the
- * by-value args and result helpers of a function: equality, copy and move.
- * Like the default constructor and the setters, they always go to the .cpp
- * file, never to a .tcc file.
+ * by-value args and result helpers of a function: constructors, setters,
+ * equality, copy and move. They always go to the .cpp file, never to a .tcc
+ * file; only forwarding setters, which are templates, go to the header.
  *
- * @param out The .cpp stream
+ * A custom C++ type may be move-only or have no operator==. The generated code
+ * never needs either, so helpers that hold one keep the setters, equality, copy
+ * and move members declared only.
+ *
  * @param tstruct The helper struct, already renamed
  */
-void t_cpp_generator::generate_helper_struct_members(ostream& out, t_struct* tstruct) {
+void t_cpp_generator::generate_helper_struct_definition(t_struct* tstruct) {
+  bool custom_type = false;
+  for (t_field* member : tstruct->get_members()) {
+    custom_type = custom_type || has_custom_cpp_type(member->get_type());
+  }
+
+  generate_struct_forward_setter_impls(f_header_, tstruct);
+  generate_struct_definition(f_service_, f_service_, tstruct, !custom_type);
+  if (custom_type) {
+    return;
+  }
+
   if (!gen_no_default_operators_) {
-    generate_equality_operator(out, tstruct);
+    generate_equality_operator(f_service_, tstruct);
   }
   if (!gen_no_constructors_) {
-    generate_copy_constructor(out, tstruct, false);
+    generate_copy_constructor(f_service_, tstruct, false);
     if (gen_moveable_) {
-      generate_move_constructor(out, tstruct, false);
+      generate_move_constructor(f_service_, tstruct, false);
     }
-    generate_assignment_operator(out, tstruct);
+    generate_assignment_operator(f_service_, tstruct);
     if (gen_moveable_) {
-      generate_move_assignment_operator(out, tstruct);
+      generate_move_assignment_operator(f_service_, tstruct);
     }
   }
+}
+
+/**
+ * Whether the C++ type of a field is, or contains, one named in the IDL with
+ * cpp_type or the cpp.type annotation. Structs do not count: their own
+ * definitions already need their fields to be copyable and comparable.
+ */
+bool t_cpp_generator::has_custom_cpp_type(t_type* ttype) {
+  ttype = get_true_type(ttype);
+  if (ttype->is_base_type()) {
+    return ttype->annotations_.find("cpp.type") != ttype->annotations_.end();
+  }
+  if (!ttype->is_container()) {
+    return false;
+  }
+  if (((t_container*)ttype)->has_cpp_name()) {
+    return true;
+  }
+  if (ttype->is_map()) {
+    return has_custom_cpp_type(((t_map*)ttype)->get_key_type())
+           || has_custom_cpp_type(((t_map*)ttype)->get_val_type());
+  }
+  return has_custom_cpp_type(ttype->is_set() ? ((t_set*)ttype)->get_elem_type()
+                                             : ((t_list*)ttype)->get_elem_type());
 }
 
 /**
@@ -3869,9 +3906,7 @@ void t_cpp_generator::generate_function_helpers(t_service* tservice, t_function*
   }
 
   generate_struct_declaration(f_header_, &result, false);
-  generate_struct_forward_setter_impls(f_header_, &result);
-  generate_struct_definition(f_service_, f_service_, &result, true);
-  generate_helper_struct_members(f_service_, &result);
+  generate_helper_struct_definition(&result);
   generate_struct_reader(out, &result);
   generate_struct_result_writer(out, &result);
 
