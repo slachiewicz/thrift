@@ -129,3 +129,26 @@ TEST_CASE("t_cpp_generator defines forwarding setters of service helpers in the 
   REQUIRE(has(cpp, "void HelperService_ping_args::__set_n("));
   REQUIRE(!has(cpp, "HelperService_echo_args::__set_p("));
 }
+
+// A custom C++ type may be move-only or have no operator==, so defining these
+// members would stop working code from compiling.
+TEST_CASE("t_cpp_generator leaves value members of helpers with custom C++ types undefined",
+          "[functional]") {
+  string cpp = generate_service_cpp({{"moveable_types", ""}});
+
+  for (const string& cls : {string("HelperService_convert_args"),
+                            string("HelperService_convert_result"),
+                            string("HelperService_nest_args"),
+                            string("HelperService_label_args")}) {
+    REQUIRE(has(cpp, cls + "::~" + cls + "()"));
+    REQUIRE(!has(cpp, cls + "::" + cls + "(const " + cls + "&"));
+    REQUIRE(!has(cpp, cls + "::" + cls + "(" + cls + "&&"));
+    REQUIRE(!has(cpp, cls + "::operator=("));
+    REQUIRE(!has(cpp, cls + "::operator==("));
+    REQUIRE(!has(cpp, cls + "::__set_"));
+  }
+
+  // Helpers without such a field in the same service are not affected.
+  require_value_helpers(cpp, "HelperService_nest_result", true);
+  require_value_helpers(cpp, "HelperService_label_result", true);
+}
