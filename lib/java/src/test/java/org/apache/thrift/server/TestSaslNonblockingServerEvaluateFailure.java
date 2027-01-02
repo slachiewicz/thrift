@@ -27,11 +27,14 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.io.PrintStream;
+import java.io.PrintWriter;
 import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.net.SocketException;
 import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
+import java.util.function.Supplier;
 import javax.security.sasl.SaslException;
 import javax.security.sasl.SaslServer;
 import org.apache.thrift.TException;
@@ -46,7 +49,7 @@ import org.junit.jupiter.api.Test;
 
 /**
  * Verifies that {@link TSaslNonblockingServer} closes a connection whose SASL response evaluation
- * fails with an unchecked exception, and that the server keeps serving afterwards.
+ * fails with an unchecked exception or an error, and that the server keeps serving afterwards.
  */
 public class TestSaslNonblockingServerEvaluateFailure {
 
@@ -72,8 +75,14 @@ public class TestSaslNonblockingServerEvaluateFailure {
     }
   }
 
-  /** A SaslServer whose response evaluation always throws an unchecked exception. */
+  /** A SaslServer whose response evaluation always throws what the supplier returns. */
   private static class ThrowingSaslServer implements SaslServer {
+    private final Supplier<Throwable> failure;
+
+    ThrowingSaslServer(Supplier<Throwable> failure) {
+      this.failure = failure;
+    }
+
     @Override
     public String getMechanismName() {
       return MECHANISM;
@@ -81,7 +90,11 @@ public class TestSaslNonblockingServerEvaluateFailure {
 
     @Override
     public byte[] evaluateResponse(byte[] response) throws SaslException {
-      throw new IllegalStateException("Response evaluation is not supported by this server.");
+      Throwable thrown = failure.get();
+      if (thrown instanceof Error) {
+        throw (Error) thrown;
+      }
+      throw (RuntimeException) thrown;
     }
 
     @Override
@@ -113,12 +126,25 @@ public class TestSaslNonblockingServerEvaluateFailure {
     public void dispose() {}
   }
 
+  /** An error that cannot be logged: rendering its stack trace fails as on an exhausted heap. */
+  private static class RenderingFailsError extends Error {
+    @Override
+    public void printStackTrace(PrintWriter writer) {
+      throw new OutOfMemoryError("from printStackTrace");
+    }
+
+    @Override
+    public void printStackTrace(PrintStream stream) {
+      throw new OutOfMemoryError("from printStackTrace");
+    }
+  }
+
   private static class NoopProcessor implements TProcessor {
     @Override
     public void process(TProtocol in, TProtocol out) throws TException {}
   }
 
-  private void startServer() throws Exception {
+  private void startServer(Supplier<Throwable> failure) throws Exception {
     TNonblockingServerSocket serverSocket =
         new TNonblockingServerSocket(
             new TNonblockingServerSocket.NonblockingAbstractServerSocketArgs().port(0));
@@ -127,7 +153,7 @@ public class TestSaslNonblockingServerEvaluateFailure {
         new TSaslServerFactory() {
           @Override
           public ServerSaslPeer getSaslPeer(String mechanism) {
-            return new ServerSaslPeer(new ThrowingSaslServer());
+            return new ServerSaslPeer(new ThrowingSaslServer(failure));
           }
         };
     TSaslNonblockingServer.Args args =
@@ -142,7 +168,21 @@ public class TestSaslNonblockingServerEvaluateFailure {
 
   @Test
   public void evaluationFailureClosesConnection() throws Exception {
-    startServer();
+    checkFailureClosesConnection(() -> new IllegalStateException("boom"));
+  }
+
+  @Test
+  public void evaluationErrorClosesConnection() throws Exception {
+    checkFailureClosesConnection(() -> new NoClassDefFoundError("boom"));
+  }
+
+  @Test
+  public void evaluationErrorWhoseLoggingFailsClosesConnection() throws Exception {
+    checkFailureClosesConnection(RenderingFailsError::new);
+  }
+
+  private void checkFailureClosesConnection(Supplier<Throwable> failure) throws Exception {
+    startServer(failure);
 
     // Connection A drives the negotiation up to response evaluation, which throws in the stub.
     Socket crafted = new Socket();

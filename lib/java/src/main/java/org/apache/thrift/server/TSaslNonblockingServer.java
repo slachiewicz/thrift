@@ -445,10 +445,12 @@ public class TSaslNonblockingServer extends TServer {
           while (!statemachine.isCurrentPhaseDone()) {
             statemachine.runCurrentPhase();
           }
-          stateTransitions.add(statemachine);
-          wakeup();
         } catch (Throwable e) {
           LOGGER.error("Damn it!", e);
+        } finally {
+          // Only the network thread can close the connection, so hand it back after a failure too.
+          stateTransitions.add(statemachine);
+          wakeup();
         }
       }
     }

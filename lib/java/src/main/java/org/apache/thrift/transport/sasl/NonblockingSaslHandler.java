@@ -226,7 +226,7 @@ public class NonblockingSaslHandler {
     nextPhase = Phase.WRITING_FAILURE_MESSAGE;
   }
 
-  private void fail(Exception e) {
+  private void fail(Throwable e) {
     LOGGER.error("Failed io in " + currentPhase, e);
     nextPhase = Phase.CLOSING;
   }
@@ -312,7 +312,7 @@ public class NonblockingSaslHandler {
       }
     } catch (TSaslNegotiationException e) {
       failSaslNegotiation(e);
-    } catch (Exception e) {
+    } catch (Throwable e) {
       fail(e);
     }
   }
@@ -378,7 +378,7 @@ public class NonblockingSaslHandler {
       nextPhase = Phase.WRITING_RESPONSE;
     } catch (TTransportException e) {
       failIO(e);
-    } catch (Exception e) {
+    } catch (Throwable e) {
       fail(e);
     }
   }

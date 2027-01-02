@@ -233,11 +233,12 @@ public class TestServerEventHandlerProcessEvents {
     try {
       waitServing(server);
       try (TTransport client = open(port, transport)) {
-        try {
-          new ThriftTest.Client(new TBinaryProtocol(client)).testVoid();
-        } catch (TException expected) {
-          // The server drops the connection after the failure.
-        }
+        // The server drops the connection after the failure.
+        TTransportException closed =
+            assertThrows(
+                TTransportException.class,
+                () -> new ThriftTest.Client(new TBinaryProtocol(client)).testVoid());
+        assertNotEquals(TTransportException.TIMED_OUT, closed.getType(), "connection left open");
         assertTrue(handler.await("error", 1), "errorProcess not called: " + handler.events);
         assertEquals("boom", handler.errors.get(0).getMessage());
         assertEquals(0, handler.events.stream().filter("post"::equals).count());
